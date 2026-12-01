@@ -203,6 +203,14 @@ function allowed(prevFace, face) {
   if (face % 3 !== prevFace % 3) return true;
   return face > prevFace;
 }
+const MOVE_FACE = new Int8Array(18);
+for (let m = 0; m < 18; m++) MOVE_FACE[m] = Math.floor(m / 3);
+const ALLOWED_LIST = [];
+for (let pf = -1; pf < 6; pf++) {
+  const list = [];
+  for (let m = 0; m < 18; m++) if (allowed(pf, MOVE_FACE[m])) list.push(m);
+  ALLOWED_LIST.push(Int8Array.from(list));
+}
 
 // Phase-2 meet-in-the-middle table: BFS from solved up to MITM_DEPTH.
 const mitm = new Map();
@@ -237,8 +245,11 @@ function mitmSolution(code) {
 }
 
 let nodes = 0;
-let deepGlobalBudget = 22000000;
+let nodes2 = 0;
+let deepGlobalBudget = 10000000;
 let aborted = false;
+let aborted2 = false;
+const PHASE2_CALL_CAP = 300000;
 const phase2Success = new Map();
 const phase2FailTop = new Map();
 const phase2FailNode = new Map();
@@ -251,8 +262,8 @@ const candE = new Int32Array(SCRATCH * 10);
 const candS = new Int8Array(SCRATCH * 10);
 
 function dfs2(remaining, corner, edge, sp, prevFace, depth) {
-  nodes++;
-  if (nodes > NODE_BUDGET_PER_DIRECTION) { aborted = true; return null; }
+  nodes2++;
+  if (nodes2 > PHASE2_CALL_CAP) { aborted2 = true; return null; }
   if (corner === 0 && edge === 0 && sp === 0) return [];
   const key = (corner * 40320 + edge) * 24 + sp;
   if (remaining <= MITM_DEPTH) {
@@ -292,7 +303,7 @@ function dfs2(remaining, corner, edge, sp, prevFace, depth) {
     const i = candIdx[base + a];
     const sub = dfs2(remaining - 1, candC[base + a], candE[base + a], candS[base + a], Math.floor(PHASE2_MOVES[i] / 3), depth + 1);
     if (sub !== null) return [PHASE2_MOVES[i], ...sub];
-    if (aborted) return null;
+    if (aborted2) return null;
   }
   phase2FailNode.set(failKey, remaining);
   return null;
@@ -313,10 +324,11 @@ function solvePhase2Exact(corner, edge, sp, maxDepth) {
   if (failTop !== undefined && failTop >= maxDepth) return null;
   const lb = phase2LB(corner, edge, sp);
   if (lb > maxDepth) return null;
+  nodes2 = 0; aborted2 = false;
   for (let limit = lb; limit <= maxDepth; limit++) {
     const sol = dfs2(limit, corner, edge, sp, -1, 0);
     if (sol !== null) { phase2Success.set(key, sol); return sol; }
-    if (aborted) return null;
+    if (aborted2) return null;
   }
   phase2FailTop.set(key, maxDepth);
   return null;
@@ -384,19 +396,19 @@ function solveCubeCore(cube, globalBestLen, minDepth, maxDepth, budget) {
     if (remaining === 0) return;
     const lb1 = phase1LB(t, fl, sl);
     if (lb1 > remaining) return;
-    const lbCp = cpSlicePrune[cp * 495 + sl];
-    if (path.length + (lb1 > lbCp ? lb1 : lbCp) >= bestLen) return;
+    if (path.length + lb1 >= bestLen) return;
     const base = path.length * 18;
     let count = 0;
     const tBase = t * 18, fBase = fl * 18, sBase = sl * 18, cpBase = cp * 18;
-    for (let move = 0; move < 18; move++) {
-      const face = Math.floor(move / 3);
-      if (!allowed(prevFace, face)) continue;
+    const movesList = ALLOWED_LIST[prevFace + 1];
+    for (let mi = 0; mi < movesList.length; mi++) {
+      const move = movesList[mi];
       const nt = twistMove[tBase + move], nf = flipMove[fBase + move], ns = sliceMove[sBase + move], ncp = cornerMove18[cpBase + move];
-      const ch1 = phase1LB(nt, nf, ns);
-      if (ch1 > remaining - 1) continue;
-      const chCp = cpSlicePrune[ncp * 495 + ns];
-      const ch = ch1 > chCp ? ch1 : chCp;
+      const la = twistSlicePrune[nt * 495 + ns];
+      const lbv = flipSlicePrune[nf * 495 + ns];
+      const lc = twistFlipPrune[nt * 2048 + nf];
+      const ch = la > lbv ? (la > lc ? la : lc) : (lbv > lc ? lbv : lc);
+      if (ch > remaining - 1) continue;
       if (path.length + 1 + ch >= bestLen) continue;
       childMove[base + count] = move; childH[base + count] = ch;
       childT[base + count] = nt; childF[base + count] = nf; childS[base + count] = ns; childCP[base + count] = ncp;
@@ -414,7 +426,7 @@ function solveCubeCore(cube, globalBestLen, minDepth, maxDepth, budget) {
     }
     for (let a = 0; a < count; a++) {
       path.push(childMove[base + a]);
-      dfs1(remaining - 1, childT[base + a], childF[base + a], childS[base + a], childCP[base + a], Math.floor(childMove[base + a] / 3));
+      dfs1(remaining - 1, childT[base + a], childF[base + a], childS[base + a], childCP[base + a], MOVE_FACE[childMove[base + a]]);
       path.pop();
       if (aborted) return;
     }
